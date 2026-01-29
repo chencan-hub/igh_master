@@ -1,0 +1,116 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include "modbus.h"
+#include <arpa/inet.h>
+#include "modbustcp.h"
+int server_socket = -1; // 初始化 socket
+int client_socket = -1; // 初始化 socket
+void setup_socket(modbus_t *ctx) {
+    server_socket = modbus_tcp_listen(ctx, 1);
+    if (server_socket == -1) {
+        fprintf(stderr, "Failed to listen: %s\n", modbus_strerror(errno));
+        exit(EXIT_FAILURE);
+    }
+    // 接受连接
+    // int client_socket = modbus_tcp_accept(ctx, &server_socket);
+    // if (client_socket == -1) {
+    //     fprintf(stderr, "Failed to accept connection: %s\n", modbus_strerror(errno));
+    //     exit(EXIT_FAILURE);
+    //     close(ctx->s);
+    //     return -1;
+    // }
+    // //ctx->ModbusState = MODBUS_STATE_CONNECTED;
+}
+
+// void handle_fin_ack(int socket) {
+//     // 从站接收到 FIN, ACK 报文，进入关闭连接逻辑
+//     printf("Received FIN, terminating connection...\n");
+//     close(socket);
+//     current_state = MODBUS_STATE_DISCONNECTED;
+// }
+// void retry_connection(modbus_t *ctx) {
+//     int attempts = 0;
+//     int sock;
+
+//     while (attempts < MAX_RETRY_ATTEMPTS && ctx->ModbusState == MODBUS_STATE_DISCONNECTED) {
+//         attempts++;
+//         printf("Retrying connection... Attempt\n");
+//         usleep(RETRY_DELAY * 1000); // 休眠 200ms
+//         close(ctx->server_fd);
+//         printf("%d\n",attempts);
+//         sock = setup_socket(ctx);
+//         printf("%d\n",attempts);
+//         if (sock != -1) {
+//             ctx->ModbusState = MODBUS_STATE_CONNECTED;
+//             printf("Reconnected to the master.\n");
+//             return;
+//         }
+//     }
+
+//     printf("Failed to reconnect after %d attempts.\n", MAX_RETRY_ATTEMPTS);
+// }
+
+void ModbusComm() {
+     modbus_t *ctx = NULL;
+    modbus_mapping_t *htsmb_mapping = NULL;
+    int rc,rr,sockfd,socket,cc;
+    //初始化modbus Tcp
+     ctx = modbus_new_tcp("192.168.1.100", 502);
+
+    //modbus_set_debug(ctx, 1);
+    setup_socket(ctx);
+    // if (sock < 0) {
+    //     printf("Tcp Socket Failed");
+    //  }
+    htsmb_mapping = modbus_mapping_new(
+        0,  // Modbus 状态寄存器
+        0,  // Modbus 离散输出
+        122, 
+        MODBUS_MAX_WRITE_REGISTERS
+    );
+    //ctx->ModbusState = MODBUS_STATE_CONNECTED;
+    // 模拟读取 Modbus TCP 数据
+        uint8_t query[MODBUS_TCP_MAX_ADU_LENGTH]; // 使用 TCP 最大长度
+    while(1){
+          client_socket = modbus_tcp_accept(ctx, &server_socket);
+         if (client_socket == -1) {
+           fprintf(stderr, "Failed to accept connection: %s\n", modbus_strerror(errno));
+            continue; // 接受失败，继续尝试接受其他连接
+        }
+        struct timeval timeout;
+         timeout.tv_sec = 1;
+         timeout.tv_usec = 0;
+         setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
+        while (1) {
+            memset(query, 0, sizeof(query));
+          //  if (ctx->ModbusState == MODBUS_STATE_CONNECTED) {
+            rc = modbus_receive(ctx, query);
+            if (rc>0){
+                 rr=modbus_reply(ctx, query, rc, htsmb_mapping);
+                
+                for (int i = 0; i < ModbusReadNum; i++) {
+                    modbus_data.read_data[i] = htsmb_mapping->tab_registers[i]; 
+                }
+                
+                for (int i = 0; i < ModbusWriteNum; i++) {
+                    htsmb_mapping->tab_registers[i+ModbusReadNum] = modbus_data.write_data[i];
+                }
+                //printf("Recv Modbus %d\t%d\n",ModbusDataRead[0],ModbusDataRead[1]);
+            }
+             else{
+                    printf("Modbus主站关闭连接\n");
+                    break; // 客户端关闭连接
+            }
+            usleep(5000); // 每10ms更新一次 Modbus 数据
+        }
+        close(client_socket);
+    }
+    close(server_socket);
+    modbus_mapping_free(htsmb_mapping);
+    modbus_close(ctx);
+    modbus_free(ctx);
+}

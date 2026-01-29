@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<InitParameters>
+  <!--gearboxParameters-->
+  <Parameter Name="gInitTmpGbxLowMax" Type="REAL" Value="95.0" Description="齿轮箱低速轴温度最大值(℃)" />
+  <Parameter Name="gInitTmpGbxHighMax" Type="REAL" Value="95.0" Description="齿轮箱高速轴温度最大值(℃)" />
+  <Parameter Name="gInitTmpGbxWaterMax" Type="REAL" Value="55.0" Description="齿轮箱冷却水温度最大值(℃)" />
+  <Parameter Name="gInitTmpGbxOilMax" Type="REAL" Value="75.0" Description="齿轮箱油温最大值(℃)" />
+  <Parameter Name="gInitTmpGbxInletOilMax" Type="REAL" Value="70.0" Description="齿轮箱入口油温最大值(℃)" />
+  <!--Nacelleparameter-->
+  <Parameter Name="gInitTmpNacOutdoorMin" Type="REAL" Value="-30.0" Description="舱外温度最小值设定(℃)" />
+  <Parameter Name="gInitTmpNacSet1" Type="REAL" Value="33.0" Description="机舱冷却风扇启动温度值(℃)" />
+  <Parameter Name="gInitTmpNacSet1Delay" Type="TIME" Value="T#0s" Description="机舱冷却风扇启动延时(s)" />
+  <!--Convertorparameter-->
+  <Parameter Name="gInitTorqueValMax" Type="REAL" Value="110.0" Description="转矩设定最大值(%)" />
+  <!--Vibrationparameter-->
+  <Parameter Name="gInitDriveTrainOscillate" Type="REAL" Value="15.0" Description="传动链耦合频率下振荡最大值(rpm)" />
+</InitParameters>

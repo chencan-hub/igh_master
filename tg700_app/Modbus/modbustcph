@@ -1,0 +1,11 @@
+#include "modbus-private.h"
+void ModbusComm();
+typedef struct {
+    uint16_t read_data[20];
+    uint16_t write_data[10];
+    pthread_mutex_t lock;
+} ModbusData;
+
+extern ModbusData modbus_data;
+extern uint16_t ModbusReadNum;
+extern uint16_t ModbusWriteNum;

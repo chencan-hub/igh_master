@@ -1,0 +1,13 @@
+1. InitParaDef.xml文件
+	通常会在PLC中建一个名叫”INIT“的文件夹，InitParaDef.xml放在INIT文件夹中
+	该文件需要能够读到文件中的各个Name，并将其Value和Description赋值给程序中对应的变量（比如xml中的第一个变量gInitTmpGbxLowMax，程序中会有一个叫gInitTmpGbxLowMax的REAL变量，读取到这里的value值95后，要将gInitTmpGbxLowMax赋值为95）
+2. InitPara.xml文件
+	通常会在PLC中建一个名叫”INIT“的文件夹，InitPara.xml文件保存到INIT文件夹中
+	将程序中gInitTmpGbxLowMax、gInitTmpGbxHighMax、gInitTmpGbxWaterMax等的值依次写到InitPara.xml文件中
+3.StatusCode.xml文件
+	通常会在PLC中建一个名叫”INIT“的文件夹，StatusCode.xml文件l放在INIT文件夹中
+	程序中会有一个结构体数组gStatusCode，同时sta100001、sta100002、sta100003会依次定义为常量0、1、2···
+	能够读取该xml文件，将StatusCode="sta100001"对应的Description、ResetCode、BreakCode、AlarmCode、YawCode、···依次赋值给gStatusCode[sta100001].Description、gStatusCode[gStatusCode].ResetCode、gStatusCode[gStatusCode].BreakCodeAlarmCode、gStatusCode[gStatusCode].YawCode、···
+4.StatusList.txt文件
+	通常会在PLC中建一个名叫”OperationData“的文件夹，StatusList.txt放在INIT文件夹中
+	当某故障出发时，将故障码比如‘100001’、故障激活时间、故障复位时间写到StatusList.txt文件中，如果记录的内容超过100条，删除第一条，必将下面的依次上移

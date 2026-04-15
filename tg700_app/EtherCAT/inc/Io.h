@@ -12,6 +12,8 @@
 #define R_CE0200A_RTD (0x000010AF)
 #define R_CE0200A_RHC (0x00001635)
 #define R_CE0200A_RSO (0x00001630)
+#define R_CE0200A_RSS (0x000010B4)
+
 
 
 
@@ -193,6 +195,32 @@ typedef struct rso_object_out_s
 {
 	uint16_t channel[64];
 }rso_object_out_t; //128 byte
+
+typedef struct rss_object_in_s
+{
+	uint32_t ch1_counter_value;  	//编码器单圈脉冲值
+	uint32_t ch1_round;				//编码器圈数
+	uint32_t ch2_counter_value;
+	uint32_t ch2_round;
+}rss_object_in_t;
+
+typedef struct rss_object_out_s
+{
+	uint8_t ch1_single_resol;   //单圈分辨率
+	uint8_t res1;
+	uint32_t ch1_multi_resol;	//多圈分辨率
+	uint8_t ch2_single_resol;
+	uint8_t res2;
+	uint32_t ch2_multi_resol;
+	
+	uint8_t ch1_code_type : 1; 	//0:二进制码   1:格雷码
+	uint8_t ch1_baud_rate : 2;	//0:125K  1:250K	2:500K  3:1M
+	uint8_t res3 : 1;
+	uint8_t ch2_code_type : 1;
+	uint8_t ch2_baud_rate : 2;
+	uint8_t res4 : 1;
+	uint8_t res5;
+}rss_object_out_t;
 
 
 #pragma pack()

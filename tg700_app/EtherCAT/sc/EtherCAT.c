@@ -5,13 +5,27 @@
 #include "Io.h"
 #include "led.h"
 #include "zlog.h"
+#include "canopen_config.h"
 
+/*************************DC ctrl*********************************************/
+#define SYNC_MASTER_TO_REF     0
 
-extern PI_Configuration Config;
+static int64_t 	cycle_ns = PERIOD_NS; 
+static int32_t  dc_diff_ns = 0;
+static int64_t  system_time_base = 0LL;
+
+/****************************************************************************/
+
+//extern PI_Configuration Config;
+
+struct timespec cycle_time = {0, PERIOD_NS};
+struct timespec wakeup_time;
+struct timespec correction_time;
+
 
 pthread_mutex_t ecat_process_lock;
+static uint8_t ecat_master_active = 0;
 
-// EtherCAT
 static ec_master_t *master = NULL;                                               
 static ec_master_state_t g_master_state = {};
 
@@ -29,6 +43,126 @@ static ec_slave_config_t *sc_slave[10] = {
     NULL,  // slave8
     NULL   // slave9
 };
+
+uint64_t system_time_ns(void)
+{
+	uint64_t sys_time_ns = 0;
+	struct timespec sys_time;
+	clock_gettime(CLOCK_MONOTONIC, &sys_time);
+
+    sys_time_ns = TIMESPEC2NS(sys_time);
+	return sys_time_ns;
+}
+
+static Stats stats = {0, 0, 0, 1000000000L, 0};
+
+void update_stats(long cur_cycle) 
+{
+    stats.count++;
+    stats.total_ns += cur_cycle;
+    if (cycle_ns > stats.max_ns) stats.max_ns = cur_cycle;
+    if (cycle_ns < stats.min_ns) stats.min_ns = cur_cycle;
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+
+    if (now.tv_sec != stats.last_sec)
+    {
+        if (stats.count > 0) 
+        {
+            double avg = stats.total_ns / (double)stats.count / 1e6;
+            //printf("[STAT] Avg=%.3fms Max=%.3fms Min=%.3fms count=%lu\n", avg, stats.max_ns/1e6, stats.min_ns/1e6, stats.count);
+            if ((stats.max_ns/1e3 - 1000) > 100)
+            {
+				dzlog_warn("[STAT] Avg=%.3fms Max=%.3fms Min=%.3fms count=%lu\n", avg, stats.max_ns/1e6, stats.min_ns/1e6, stats.count);
+            }
+        }
+        stats.count = 0;
+        stats.total_ns = 0;
+        stats.max_ns = 0;
+        stats.min_ns = 1000000000L;
+        stats.last_sec = now.tv_sec;
+    }
+
+    return;
+}
+
+
+void update_cycle_jitter(void)
+{ 
+	if (dc_diff_ns > 0)
+	{
+		system_time_base -= 1;
+	}
+
+	if (dc_diff_ns < 0)
+	{
+		system_time_base += 1;
+	}
+
+	if (system_time_base > PERIOD_NS/2)
+	{
+		system_time_base = PERIOD_NS/2;
+	}
+
+	if (system_time_base < -PERIOD_NS/2)
+	{
+		system_time_base = -PERIOD_NS/2;
+	}
+
+    cycle_time.tv_nsec = PERIOD_NS + system_time_base;
+
+	return;
+}
+
+struct timespec timespec_add(struct timespec time1, struct timespec time2)
+{
+    struct timespec result;
+
+    if ((time1.tv_nsec + time2.tv_nsec) >= NSEC_PER_SEC) {
+        result.tv_sec = time1.tv_sec + time2.tv_sec + 1;
+        result.tv_nsec = time1.tv_nsec + time2.tv_nsec - NSEC_PER_SEC;
+    } else {
+        result.tv_sec = time1.tv_sec + time2.tv_sec;
+        result.tv_nsec = time1.tv_nsec + time2.tv_nsec;
+    }
+
+    return result;
+}
+
+
+void calc_cycle_offset(void)
+{
+    uint32_t ref_time = 0;
+    int32_t diff_ns = 0;
+    static uint64_t prev_app_time = 0;
+
+    if(ecrt_master_reference_clock_time(master, &ref_time) < 0)
+    {
+		dzlog_error("ecrt_master_reference_clock_time fail.\n");
+		return;
+    }
+
+    if (0 == prev_app_time)
+    {
+		prev_app_time = ref_time;
+		return;
+    }
+    
+    diff_ns = ref_time - (uint32_t)prev_app_time; //计算周期抖动
+	dc_diff_ns = diff_ns - cycle_ns;
+
+	if (g_master_state.al_states == EC_AL_STATE_OP)
+	{
+		 update_stats(diff_ns);
+	}
+	
+    //printf("ref_time:%u, prev_app_time:%u, diff_ns:%d\n", ref_time, (uint32_t)prev_app_time, dc_diff_ns);
+	prev_app_time = ref_time;
+
+    return;
+}
+
 
 void check_domain1_state(void)
 {
@@ -89,7 +223,6 @@ uint16_t check_master_state(void)
         {
 			led_run_enable(1);
 			led_alarm_enable(0);
-			led_error_enable(0);
         }
         else
         {
@@ -145,39 +278,29 @@ void check_slave_config_states(void)
     return;
 }
 
-
-static Stats stats = {0, 0, 0, 1000000000L, 0};
-
-void update_stats(long cycle_ns) 
+void hex_debug(uint8_t*date, uint16_t date_len)
 {
-    stats.count++;
-    stats.total_ns += cycle_ns;
-    if (cycle_ns > stats.max_ns) stats.max_ns = cycle_ns;
-    if (cycle_ns < stats.min_ns) stats.min_ns = cycle_ns;
+	int i = 0;
 
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+	for(i = 0; i < date_len; i++)
+	{
+		if(i % 8 == 0)
+		{
+			printf(" ");
+		}
+		
+		if(i % 16 == 0)
+		{
+			printf("\n");
+		}
+		
+		printf("%02x ", date[i]);
+	}
 
-    if (now.tv_sec != stats.last_sec) 
-    {
-        if (stats.count > 0) 
-        {
-            double avg = stats.total_ns / (double)stats.count / 1e6;
-            //printf("[STAT] Avg=%.3fms Max=%.3fms Min=%.3fms Cycles=%lu\n", avg, stats.max_ns/1e6, stats.min_ns/1e6, stats.count);
-            if ((stats.max_ns/1e3 - 1000) > 500)
-            {
-				dzlog_warn("[STAT] Avg=%.3fms Max=%.3fms Min=%.3fms Cycles=%lu\n", avg, stats.max_ns/1e6, stats.min_ns/1e6, stats.count);
-            }
-        }
-        stats.count = 0;
-        stats.total_ns = 0;
-        stats.max_ns = 0;
-        stats.min_ns = 1000000000L;
-        stats.last_sec = now.tv_sec;
-    }
-
-    return;
+	printf("\n");
+	return;
 }
+
 
 void hex_debug_process_data(void)
 {
@@ -311,7 +434,8 @@ int tgic_ecat_master_slave_scan_module(ec_master_t *pmaster)
 			{
 				tgic_ecat_master_read_slave_sdo(i, 0xF050, j+1, (uint8_t*)&sdo_data32, sizeof(sdo_data32));
 				slaves[i].module_type[j] = sdo_data32;
-				dzlog_info("scan module_num 0x%x\n", slaves[i].module_type[j]);
+				dzlog_info("scan module_type 0x%x\n", slaves[i].module_type[j]);
+				usleep(100 * 1000);
 			}
 		}
 	}
@@ -454,7 +578,7 @@ int tgic_ecat_slave_config_pdos(void)
 
 		slave_syncs[4].index = (uint8_t)EC_END;
 		
-	    if (ecrt_slave_config_pdos(sc_slave[i], EC_END, slave_syncs)) 
+	    if (ecrt_slave_config_pdos(sc_slave[i], EC_END, slave_syncs) < 0) 
 	    {
 	        dzlog_error("Failed to configure slave %d PDOs.\n", i);
 	        return -1;
@@ -500,12 +624,43 @@ int tgic_ecat_domain_reg_pdo_entry_list(void)
 		idx++;
 	}
 		
-	if (ecrt_domain_reg_pdo_entry_list(domain1, domain1_regs)) 
+	if (ecrt_domain_reg_pdo_entry_list(domain1, domain1_regs) < 0) 
 	{
     	dzlog_error("PDO entry registration failed!\n");
     	return -1;
 	}
 
+	return 0;
+}
+
+
+int tgic_ecat_slave_config_dc(void)
+{
+	int i = 0;
+	int ret = 0;
+	int slave_count = 0;
+
+	slave_count = ect_get_slave_count();
+	for (i = 0; i < slave_count; i++) 
+	{
+		//if (slaves[i].product_code == R_OP0100A)
+		{
+			//使能DC与sync0
+			ret = ecrt_slave_config_dc(sc_slave[i] , 0x0300, PERIOD_NS, PERIOD_NS/4, 0, 0);
+			if (ret < 0) 
+			{
+				dzlog_error("slave %d ecrt_slave_config_dc failed!\n", i);
+			}
+		}
+	}
+
+	//选择参考时钟从站
+	ret = ecrt_master_select_reference_clock(master, sc_slave[0]);
+	if (ret < 0) 
+	{
+		dzlog_error("select_reference_clock failed!\n");
+    	return -1;
+	}
 	return 0;
 }
 
@@ -534,42 +689,54 @@ int tgic_ecat_master_config_slave_initcmds(void)
 	return 0;
 }
 
+
+void ecat_status_check(void)
+{
+
+	while(1)
+	{
+		if (ecat_master_active)
+		{
+			check_master_state();
+			check_slave_config_states();
+		}
+
+		sleep(1);
+    }
+
+	return;
+}
+
+
 void cyclic_task(void) 
 {
-    static struct timespec last_cycle_start = {0, 0};
-    static uint16_t master_state = 0;
-    static unsigned int counter = FREQUENCY;
-    struct timespec cycle_start, current;
-    long elapsed_ns, remaining_ns;
+    uint16_t master_state = 0;
+    static int64_t last_cycle_start = 0;
 
-    // 1. 获取周期开始时间（函数开头）
-    clock_gettime(CLOCK_MONOTONIC, &cycle_start);
+	wakeup_time = timespec_add(wakeup_time, cycle_time);
+	clock_nanosleep(CLOCK_TO_USE, TIMER_ABSTIME, &wakeup_time, NULL);
 
+#if SYNC_MASTER_TO_REF
+    ecrt_master_application_time(master, TIMESPEC2NS(wakeup_time));
+#else
+	int64_t cycle_start = 0;
+	// 获取周期开始时间
+    cycle_start = system_time_ns();
     // 计算实际周期时间，并更新周期统计（跳过首次）
-    if (last_cycle_start.tv_sec != 0 || last_cycle_start.tv_nsec != 0) 
+    if (last_cycle_start != 0)
     {
-        long cycle_ns = (cycle_start.tv_sec - last_cycle_start.tv_sec) * 1000000000L +
-                        (cycle_start.tv_nsec - last_cycle_start.tv_nsec);
-        update_stats(cycle_ns);
+        long test_cycle_ns = cycle_start - last_cycle_start;
+        update_stats(test_cycle_ns);
     }
     last_cycle_start = cycle_start;
+#endif
 
     ecrt_master_receive(master);
     ecrt_domain_process(domain1);
     check_domain1_state();
-
-    // 3. 1Hz任务
-    if (counter)
-    {
-        counter--;
-    } 
-    else
-    {
-		counter = FREQUENCY;
-		master_state = check_master_state();
-		check_slave_config_states();
-    }
-
+	
+	master_state = g_master_state.al_states;
+	
     //处理过程数据
     if (master_state == EC_AL_STATE_OP) 
     {
@@ -581,23 +748,29 @@ void cyclic_task(void)
 
         pthread_mutex_unlock(&ecat_process_lock);
     }
-
-    //发送过程数据
+  
     ecrt_domain_queue(domain1);
+
+#if SYNC_MASTER_TO_REF
+	if (master_state == EC_AL_STATE_OP || master_state == EC_AL_STATE_SAFEOP) 
+	{
+		//计算时间偏移
+		calc_cycle_offset();
+		ecrt_master_sync_slave_clocks(master);
+	}
+#endif
+
+    //发送数据
     ecrt_master_send(master);
 
-	//周期时间控制
-	clock_gettime(CLOCK_MONOTONIC, &current);
-	elapsed_ns = (current.tv_sec - cycle_start.tv_sec) * 1000000000L +
-	         	 (current.tv_nsec - cycle_start.tv_nsec);
-	remaining_ns = PERIOD_NS - elapsed_ns;
+#if SYNC_MASTER_TO_REF
+	//系统周期漂移补偿
+    update_cycle_jitter();
+#else
+	system_time_base = 0;
+#endif
 
-	if (remaining_ns > 0)
-	{
-		struct timespec rem = {0, remaining_ns};
-		clock_nanosleep(CLOCK_MONOTONIC, 0, &rem, NULL);
-	}
-    
+    return;
 }
 
 
@@ -671,6 +844,17 @@ int ECAT_Run(const char *xml_file_path)
 		dzlog_error("tgic_ecat_domain_reg_pdo_entry_list fail\n");
         return -1;
     }
+
+#if SYNC_MASTER_TO_REF
+	ret = tgic_ecat_slave_config_dc();
+    if (ret < 0)
+    {
+		dzlog_error("tgic_ecat_slave_config_dc fail\n");
+        return -1;
+    }
+#endif
+
+    //tgic_read_canopen_test();
     
     dzlog_notice("Activating master...\n");
     if (ecrt_master_activate(master)) 
@@ -706,13 +890,16 @@ int ECAT_Run(const char *xml_file_path)
         dzlog_warn("Warning: Failed to lock memory: %s\n", strerror(errno));
     }
 
-	led_error_enable(0);
+	clock_gettime(CLOCK_MONOTONIC, &wakeup_time);
+	wakeup_time = timespec_add(wakeup_time, cycle_time);
 	
+	ecat_master_active = 1;
 	while (1) 
 	{
 	   cyclic_task();
 	}
 
+	ecat_master_active = 0;
 	pthread_mutex_destroy(&ecat_process_lock);
 	dzlog_notice("EtherCat master exit..");
     return ret;

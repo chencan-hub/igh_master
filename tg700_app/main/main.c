@@ -19,6 +19,8 @@
 #include "StatusCode.h"
 #include "Buffer.h"
 #include "led.h"
+#include "canopen_master.h"
+
 
 #define TG700_LOG_PATH  ("/home/tgic/log")
 #define TG700_LOG_CFG_PATH  ("/home/tgic/log/zlog.conf")
@@ -30,10 +32,45 @@ int uio_fd = 0;
 
 extern int pthread_setname_np(pthread_t thread, const char* name);
 
+
+void tgic_debug_to_uart(void)
+{
+	int fd = -1;
+	char uart_name[64] = "/dev/ttyFIQ0";
+
+	fd = open(uart_name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	if (fd < 0)
+	{
+		dzlog_error("open %s failed\n", uart_name);
+		return;
+	}
+
+	if (dup2(fd, STDOUT_FILENO) < 0)
+	{
+		dzlog_error("dup2 failed\n");
+		close(fd);
+		return;
+	}
+
+	close(fd);
+	dzlog_notice("dup2 stdout to uart\n");
+	return;
+	
+}
+
+
 int tgic_log_init(void)
 {
     int rc;
+    char cmd[128];
     struct stat st;
+
+	memset(cmd, 0, sizeof(cmd));
+    if (stat(TG700_LOG_NAME, &st) == 0)
+    {
+    	sprintf(cmd, "mv %s %s.%s", TG700_LOG_NAME, TG700_LOG_NAME, "bak");
+		system(cmd);
+    }
 
     if (stat(TG700_LOG_PATH, &st) != 0)
     {
@@ -54,9 +91,20 @@ int tgic_log_init(void)
 // Ethercat主站函数
 void* ethercat_master(void* arg) 
 {
-    const char *xml_path ="R_CE0200A-5.xml";
+    const char *xml_path ="ecat_master_eni.xml";
     ECAT_Run(xml_path); 
+
+    return (void*)NULL;
 }
+
+// Ethercat状态检测线程
+void* ethercat_status(void* arg) 
+{
+    ecat_status_check();
+
+    return (void*)NULL;
+}
+
  
 void ProgramInit()
 {
@@ -154,18 +202,15 @@ void power_down_signal_fun(int sign)
 {
 	int on = 1;
 	int count = 4;
-	char cmd[128];
 
-	memset(cmd, 0, sizeof(cmd));
-	
+
 	dzlog_warn("power down start...\n");
-	sprintf(cmd, "mv %s %s.%s", TG700_LOG_NAME, TG700_LOG_NAME, "bak");
 
 	fflush(stdout);
 	write(uio_fd, &on, count);
 
+	sleep(1);
 	dzlog_warn("power down end...\n");
-	system(cmd);
 	system("sync");
 	return;
 }
@@ -196,29 +241,36 @@ int main()
     struct timespec last_time, current_time;
     pthread_t main_thread, user_thread;
     pthread_t ethercat_thread;
+    pthread_t ethercat_status_check;
     pthread_t modbus_master_thread;
     pthread_t modbus_slave_thread;
   
 
 	tgic_log_init();
+
+	//tgic_debug_to_uart();
 	
-	led_run_enable(false);
-	led_error_enable(true);
-	led_alarm_enable(true);
+	led_run_enable(0);
+	led_error_enable(1);
+	led_alarm_enable(1);
 	
 	power_init();
 
 	// 创建Modbus主站线程
     pthread_create(&modbus_master_thread, NULL, modbus_tcp_master, NULL);
-    pthread_setname_np(modbus_master_thread, "modbus_tcp_master");
+    pthread_setname_np(modbus_master_thread, "modbus_master");
     
     // 创建Modbus从站线程
     pthread_create(&modbus_slave_thread, NULL, modbus_tcp_slave, NULL);
-    pthread_setname_np(modbus_slave_thread, "modbus_tcp_slave");
+    pthread_setname_np(modbus_slave_thread, "modbus_slave");
 
     // 创建ethercat主站线程
     pthread_create(&ethercat_thread, NULL, ethercat_master, NULL);
-    pthread_setname_np(ethercat_thread, "ethercat");
+    pthread_setname_np(ethercat_thread, "ecat_master");
+
+	// 创建ethercat状态检测线程
+    pthread_create(&ethercat_status_check, NULL, ethercat_status, NULL);
+    pthread_setname_np(ethercat_status_check, "ethercat_status");
     
     // 创建主程序线程
     pthread_create(&main_thread, NULL, main_program, NULL);
@@ -226,7 +278,14 @@ int main()
 	
     // 创建用户接口线程
     pthread_create(&user_thread, NULL, user_interface, NULL);
-    pthread_setname_np(user_thread, "user_interface");
+    pthread_setname_np(user_thread, "user");
+
+//    if (canopen_master_init() < 0)
+//    {
+//		dzlog_error("canopen_master_init fail\n");
+ //   }
+
+ 	led_error_enable(0);
 
     // 等待线程结束
     pthread_join(modbus_master_thread, NULL);

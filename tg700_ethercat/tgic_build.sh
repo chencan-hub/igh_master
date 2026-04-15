@@ -1,10 +1,12 @@
 #!/bin/bash
 
-#./bootstrap
+export PATH=$(pwd)/../prebuilts/gcc/linux-x86/aarch64/gcc-arm-10.3-2021.07-x86_64-aarch64-none-linux-gnu/bin:$PATH
 
-#make distclean
+./bootstrap
 
-./configure  --with-linux-dir=/home/chencan/RK3568/rk356x_linux_release_v1.3.1_20221120/kernel --prefix=/home/tgic/ectlib  CC=aarch64-none-linux-gnu-gcc --host=aarch64-none-linux-gnu --disable-8139too --disable-eoe --enable-generic=no --enable-wildcards=yes  --enable-stmmac-pci=yes  --enable-hrtimer
+make distclean
+
+./configure  --with-linux-dir=../kernel --prefix=$(pwd)/tgic_lib  CC=aarch64-none-linux-gnu-gcc --host=aarch64-none-linux-gnu --disable-8139too --disable-eoe --enable-generic=no --enable-wildcards=yes  --enable-stmmac-pci=yes  --enable-hrtimer
 
 make
 
@@ -12,6 +14,6 @@ make ARCH=arm64  CROSS_COMPILE=aarch64-none-linux-gnu-  modules
 
 make install
 
-make INSTALL_MOD_PATH=/home/tgic/ectlib   modules_install
+make INSTALL_MOD_PATH=$(pwd)/tgic_lib   modules_install
 
 

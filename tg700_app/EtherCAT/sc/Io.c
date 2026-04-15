@@ -21,6 +21,10 @@ rhc_object_out_t *rhc_out_obj[R_CE0200A_MAX_NUM][MODULE_NUM_MAX] = {NULL};
 rso_object_in_t *rso_in_obj[R_CE0200A_MAX_NUM][MODULE_NUM_MAX] = {NULL};
 rso_object_out_t *rso_out_obj[R_CE0200A_MAX_NUM][MODULE_NUM_MAX] = {NULL};
 
+rss_object_in_t *rss_in_obj[R_CE0200A_MAX_NUM][MODULE_NUM_MAX] = {NULL};
+rss_object_out_t *rss_out_obj[R_CE0200A_MAX_NUM][MODULE_NUM_MAX] = {NULL};
+
+
 
 uint16_t *canopen_out[MAX_SLAVES] = {NULL};
 uint16_t *canopen_in[MAX_SLAVES] = {NULL};
@@ -38,6 +42,7 @@ int tgic_ecat_map_RCE0200A(uint16_t idx, slave_info_t *slave, uint8_t *process_d
 	uint16_t rtd_count = 0;
 	uint16_t rhc_count = 0;
 	uint16_t rso_count = 0;
+	uint16_t rss_count = 0;
 	uint16_t module_type = 0;
 	uint8_t *out_process_data = NULL;
 	uint8_t *in_process_data = NULL;
@@ -137,6 +142,18 @@ int tgic_ecat_map_RCE0200A(uint16_t idx, slave_info_t *slave, uint8_t *process_d
 				rso_out_obj[idx][rso_count] = (rso_object_out_t*)(out_process_data + out_data_offset);
 				out_data_offset += sizeof(rso_object_out_t);
 				rso_count++;
+				break;
+			}
+			case R_CE0200A_RSS:
+			{
+				dzlog_info("R_CE0200A_RSS out_data_len:%d, in_data_len:%d\n", sizeof(rss_object_out_t), sizeof(rss_object_in_t));
+				dzlog_info("idx:%d, rss_count:%d\n", idx, rss_count);
+				rss_in_obj[idx][rss_count] = (rss_object_in_t*)(in_process_data + in_data_offset);
+				in_data_offset += sizeof(rss_object_in_t);
+
+				rss_out_obj[idx][rss_count] = (rss_object_out_t*)(out_process_data + out_data_offset);
+				out_data_offset += sizeof(rss_object_out_t);
+				rss_count++;
 				break;
 			}
 			default:
@@ -300,7 +317,7 @@ void tgic_ai_test(void)
 		}
 		default:
 		{
-			dzlog_error("rang_config:0x%x no find\n", ai0_out->rang_config);
+			printf("rang_config:0x%x no find\n", ai0_out->rang_config);
 			break;
 		}
 	}
@@ -335,6 +352,10 @@ void tgic_rtd_test(void)
 
 void tgic_rhc_test(void)
 {
+	static int conut = 0;
+	static int old_chan2_freq = 0;
+	static int zero_count = 0;
+	static uint8_t input1_status = 0;
 	rhc_object_in_t *rhc_in = rhc_in_obj[0][0];
 	rhc_object_out_t *rhc_out = rhc_out_obj[0][0];
 	
@@ -343,12 +364,40 @@ void tgic_rhc_test(void)
 		return;
 	}
 
+	if (rhc_in->chan2_input1_status == 0)
+	{
+		conut++;
+		if (conut >= 400)
+		{
+			input1_status = 0;
+			conut = 0;
+		}
+	}
+	else
+	{
+		conut = 0;
+		input1_status = 1;
+	}
+
+	rhc_out->chan2_config_data = 0x05;
 	rhc_out->chan2_freq_dete_time = 10000;
 
-	if (rhc_in->chan2_freq != 0)
+	//if (input1_status != 0)
+	if(0 == rhc_in->chan2_freq)
 	{
-		dzlog_info("chan2_freq:%d\n", rhc_in->chan2_freq);
-		dzlog_info("chan2_input1_status:%d\n", rhc_in->chan2_input1_status);
+		zero_count++;
+		//dzlog_error("chan2_freq zero_count:%d\n", zero_count);
+	}
+	else
+	{
+		//printf("chan2_freq:%d\n", rhc_in->chan2_freq);
+		//printf("input1_status:%d\n", input1_status);
+
+		if(abs(old_chan2_freq - rhc_in->chan2_freq) > 100)
+		{
+			//printf("chan2_freq:%d\n", rhc_in->chan2_freq);
+			old_chan2_freq = rhc_in->chan2_freq;
+		}
 	}
 	
 	return;
@@ -380,6 +429,53 @@ void tgic_rso_test(void)
 	return;
 }
 
+void tgic_rss_test(void)
+{
+	rss_object_in_t *rss_in =  rss_in_obj[1][0];
+	rss_object_out_t *rss_out =  rss_out_obj[1][0];
+	static uint32_t ch1_counter_value;
+	static uint32_t ch1_round;
+	static uint32_t ch2_counter_value;
+	static uint32_t ch2_round;
+
+	if (NULL == rss_in || NULL == rss_out)
+	{
+		return;
+	}
+
+	rss_out->ch1_single_resol = 10;
+	rss_out->ch1_code_type = 0;
+	rss_out->ch1_code_type = 1;
+	rss_out->ch1_baud_rate = 2;
+
+	rss_out->ch2_single_resol = 10;
+	rss_out->ch2_code_type = 0;
+	rss_out->ch2_code_type = 1;
+	rss_out->ch2_baud_rate = 2;
+
+
+	if (ch1_counter_value != rss_in->ch1_counter_value)
+	{
+		//printf("ch1_counter_value:%u\n", rss_in->ch1_counter_value);
+		//printf("ch1_round:%u\n", rss_in->ch1_round);
+
+		ch1_counter_value = rss_in->ch1_counter_value;
+		ch1_round = rss_in->ch1_round;
+	}
+
+	if (ch2_counter_value != rss_in->ch2_counter_value)
+	{
+		//printf("ch2_counter_value:%u\n", rss_in->ch2_counter_value);
+		//printf("ch2_round:%u\n", rss_in->ch2_round);
+
+		ch2_counter_value = rss_in->ch2_counter_value;
+		ch2_round = rss_in->ch2_round;
+	}
+	
+	return;
+}
+
+
 
 void tgic_canopen_test(void)
 {
@@ -402,13 +498,13 @@ void tgic_canopen_test(void)
 	
 	
 
-	printf("=================================\n");
-	printf("canopen_in1:0x%x\n", canopen_in0[0]);
-	printf("canopen_in2:0x%x\n", canopen_in0[1]);
-	printf("canopen_in3:0x%x\n", canopen_in0[2]);
-	printf("canopen_in4:0x%x\n", canopen_in0[3]);
-	printf("canopen_in5:0x%x\n", canopen_in0[4]);
-	printf("canopen_in16:0x%x\n", canopen_in0[15]);
+	//printf("=================================\n");
+	//printf("canopen_in1:0x%x\n", canopen_in0[0]);
+	//printf("canopen_in2:0x%x\n", canopen_in0[1]);
+	//printf("canopen_in3:0x%x\n", canopen_in0[2]);
+	//printf("canopen_in4:0x%x\n", canopen_in0[3]);
+	//printf("canopen_in5:0x%x\n", canopen_in0[4]);
+	//printf("canopen_in16:0x%x\n", canopen_in0[15]);
 
 	return;
 }
@@ -418,7 +514,9 @@ void tgic_canopen_test(void)
 /* 执行周期1ms */
 void io_test1ms(void)
 {
-	usleep(200);
+	//usleep(200);
+
+	//tgic_rhc_test();
 	return;
 }
 
@@ -428,7 +526,7 @@ void io_test1s(void)
 {
 	static uint16_t count = 0;
 
-	if(count <= 500)
+	if(count <= 100)
 	{
 		count++;
 		return;
@@ -444,6 +542,7 @@ void io_test1s(void)
 	tgic_rtd_test();
 	tgic_rhc_test();
 	tgic_rso_test();
+	tgic_rss_test();
 	//tgic_canopen_test();
 
 	//hex_debug_process_data();
@@ -462,7 +561,11 @@ void io_data_init(void)
 	memset(rtd_in_obj, 0, sizeof(rtd_in_obj));
 	memset(rtd_out_obj, 0, sizeof(rtd_out_obj));
 	memset(rhc_in_obj, 0, sizeof(rhc_in_obj));
-	memset(rtd_out_obj, 0, sizeof(rtd_out_obj));
+	memset(rhc_out_obj, 0, sizeof(rhc_out_obj));
+	memset(rso_in_obj, 0, sizeof(rso_in_obj));
+	memset(rso_out_obj, 0, sizeof(rso_out_obj));
+	memset(rss_in_obj, 0, sizeof(rss_in_obj));
+	memset(rss_out_obj, 0, sizeof(rss_out_obj));
 	memset(canopen_out, 0, sizeof(canopen_out));
 	memset(canopen_in, 0, sizeof(canopen_in));
 	return;

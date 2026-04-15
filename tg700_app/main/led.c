@@ -65,11 +65,11 @@ void led_error_enable(uint8_t enable)
 	
 	if (enable)
 	{
-		sprintf(cmd, "echo timer > %s", LED3_CTRL_PATH);
+		sprintf(cmd, "echo timer > %s", LED5_CTRL_PATH);
 	}
 	else
 	{
-		sprintf(cmd, "echo none > %s", LED3_CTRL_PATH);
+		sprintf(cmd, "echo none > %s", LED5_CTRL_PATH);
 	}
 
 	system(cmd);

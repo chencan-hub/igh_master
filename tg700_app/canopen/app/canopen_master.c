@@ -1,0 +1,253 @@
+/*
+This file is part of CanFestival, a library implementing CanOpen Stack.
+
+Copyright (C): Francois Beaulier
+
+See COPYING file for copyrights details.
+
+This library is free software; you can redistribute it and/or
+modify it under the terms of the GNU Lesser General Public
+License as published by the Free Software Foundation; either
+version 2.1 of the License, or (at your option) any later version.
+
+This library is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+Lesser General Public License for more details.
+
+You should have received a copy of the GNU Lesser General Public
+License along with this library; if not, write to the Free Software
+Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+*/
+
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <string.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <pthread.h>
+
+
+#include "masterdic.h"
+#include "canfestival.h"
+#include "gendcf.h"
+#include "dcf.h"
+#include "canopen_master.h"
+
+
+
+pthread_t g_canopen_pthread;
+extern int pthread_setname_np(pthread_t thread, const char* name);
+extern void hex_debug(uint8_t*date, uint16_t date_len);
+
+
+extern subindex masterdic_Index1F22[]; // TODO: need fix, masterdic_Index1F22 is const
+extern UNS8* masterdic_obj1F22[];
+
+
+UNS8 dcfdatas[DCF_MAX_NODE_ID][DCF_MAX_SIZE];
+
+s_BOARD MasterBoard0 = {"0", ""};
+
+static char Run;
+
+e_nodeState gNewNodeState = Initialisation;
+
+void setup_dcf(void)
+{
+	uint8_t subidx;
+	uint8_t nbr_subidx = *(uint8_t *)(masterdic_Index1F22[0].pObject);
+	printf("setup_dcf : %u sub indexes to set\n", nbr_subidx);
+	dcf_read_in_file(DEVICE_DICT_NAME, dcfdatas);
+	dcf_data_display(dcfdatas);
+
+	for(subidx = 0 ; subidx < nbr_subidx ; subidx++)
+	{
+		masterdic_obj1F22[subidx] = dcfdatas[subidx];
+		hex_debug(dcfdatas[subidx], 16);
+	}
+    return;
+}
+
+void slave_bootup_callback(CO_Data* d, UNS8 nodeid)
+{
+    printf("Master : node %u bootup received\n",nodeid);
+    check_and_start_node(d, nodeid);
+}
+
+void Exit(CO_Data* d, UNS32 id)
+{
+    masterSendNMTstateChange(&masterdic_Data, 0x0, NMT_Reset_Node);    
+    setState(&masterdic_Data, Stopped);
+}
+
+void slave_state_change_callback(CO_Data* d, UNS8 nodeId, e_nodeState newNodeState)
+{
+    if(newNodeState == Initialisation)
+        printf("Node %u state is now  : Initialisation\n", nodeId);
+    else if(newNodeState == Disconnected)
+        printf("Node %u state is now  : Disconnected\n", nodeId);
+    else if(newNodeState == Connecting)
+        printf("Node %u state is now  : Connecting\n", nodeId);
+    else if(newNodeState == Preparing)
+        printf("Node %u state is now  : Preparing\n", nodeId);
+    else if(newNodeState == Stopped)
+        printf("Node %u state is now  : Stopped\n", nodeId);
+    else if(newNodeState == Operational)
+        printf("Node %u state is now  : Operational\n", nodeId);
+    else if(newNodeState == Pre_operational)
+        printf("Node %u state is now  : Pre_operational\n", nodeId);
+    else if(newNodeState == Unknown_state)
+        printf("Node %u state is now  : Unknown_state\n", nodeId);
+    else
+        printf("Error : node %u unexpected state\n", nodeId);
+
+    gNewNodeState = newNodeState;
+}
+
+void heartbeatTimeOut(CO_Data* d, UNS8 nodeid)
+{
+    slave_state_change_callback(d, nodeid, Disconnected);
+}
+
+void sortie(void)
+{
+    Run = 0;
+}
+
+void* canopen_master(void* arg) 
+{
+    int16_t expectedData = 1000;
+    bool fReadDone = FALSE;
+    bool fWRDone = FALSE;
+
+    Run = 1;
+    while(Run)
+    {
+		fReadDone = FALSE;
+        fWRDone = FALSE;
+        
+        EnterMutex();
+        printf("Slaves : counter 1 = %u, counter 2 = %u, counter 3 = %u\n",counter_1, counter_2, counter_3);
+        position_1 += 1;
+        position_2 += 2;
+        position_3 += 3;
+        sendOnePDOevent(&masterdic_Data, 0);
+        sendOnePDOevent(&masterdic_Data, 1);
+        sendOnePDOevent(&masterdic_Data, 2);
+        LeaveMutex();
+
+        sleep(3);
+        
+        if (gNewNodeState == Operational || gNewNodeState == Pre_operational)
+        {
+            uint8_t ret = writeNetworkDict(&masterdic_Data, 1, 0x4003, 0, 2, int16, &expectedData, 0);
+
+            if (ret == 0)
+            {
+                expectedData++;
+                fWRDone = TRUE;
+            }
+            else
+            {
+                printf("==>Write Error: 0x%x\n", ret);
+            }
+        }
+
+        if (fWRDone)
+        {
+            while (TRUE && Run)
+            {
+                UNS32 abort_code;
+                uint8_t ret = getWriteResultNetworkDict(&masterdic_Data, 1, &abort_code);
+                if (ret == SDO_FINISHED)
+                {
+                    break;
+                }
+                else
+                {
+                    printf("==> Write not finished, wait 1s\n");
+                    sleep(1);
+                }
+            }
+
+        
+            uint8_t ret = readNetworkDict(&masterdic_Data, 1, 0x4003, 0, int16, 0);
+
+            if (ret == 0)
+            {
+                fReadDone = TRUE;
+            }
+            else
+            {
+                printf("==> Read Error: 0x%x\n", ret);
+            }
+            
+        }
+
+        if (fReadDone)
+        {
+            while (TRUE && Run)
+            {
+                int16_t readData = 0;
+                UNS32 size = 2;
+                UNS32 abortCode = 0;
+                uint8_t ret = getReadResultNetworkDict(&masterdic_Data, 1, &readData, &size, &abortCode);
+                if (ret == SDO_FINISHED)
+                {
+                    printf("==> recv data: %d, size: %d\n", readData, size);
+                    break;
+                }
+                else
+                {
+                    printf("==> Read not finished, wait 1s\n");
+                    sleep(1);
+                }
+            }
+
+        }
+    }
+
+    StopTimerLoop(&Exit);
+    canClose(&masterdic_Data);
+
+    return (void*)NULL;
+}
+
+
+int canopen_master_init(void)
+{
+	MasterBoard0.busname = CANPOEN_DEVICE;
+
+    setup_dcf();
+    setNodeId(&masterdic_Data, 100);
+    printf("Starting on %s with node id = 100\n", MasterBoard0.busname);
+
+    masterdic_Data.post_SlaveBootup = slave_bootup_callback;
+    masterdic_Data.post_SlaveStateChange = slave_state_change_callback;
+    masterdic_Data.heartbeatError = heartbeatTimeOut;
+
+    if(!canOpen(&MasterBoard0, &masterdic_Data))
+    {
+        printf("Cannot open can interface %s\n",MasterBoard0.busname);
+        return -1;
+    }
+
+    TimerInit();
+    
+    setState(&masterdic_Data, Pre_operational);
+    setState(&masterdic_Data, Operational);
+    
+    printf("Master starting on %s\n", MasterBoard0.busname);
+
+
+    // 创建canopen主任务线程
+    pthread_create(&g_canopen_pthread, NULL, canopen_master, NULL);
+    pthread_setname_np(g_canopen_pthread, "canopen_master");
+	
+	return 0;
+}
+
+

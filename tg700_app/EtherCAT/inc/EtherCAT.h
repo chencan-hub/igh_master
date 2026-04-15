@@ -29,9 +29,14 @@ int ECAT_Run(const char *xml_file_path);
 #define MEASURE_TIMING  1
 /****************************************************************************/
 
+#define sign(val) \
+    ({ typeof (val) _val = (val); \
+    ((_val > 0) - (_val < 0)); })
+
+
 /* Constants */
 #define NSEC_PER_SEC (1000000000)
-#define PERIOD_NS (NSEC_PER_SEC / FREQUENCY)
+#define PERIOD_NS (1000000)
 #define DIFF_NS(A, B) (((B).tv_sec - (A).tv_sec) * NSEC_PER_SEC + \
         (B).tv_nsec - (A).tv_nsec)
 
@@ -86,6 +91,8 @@ static SDOTransaction sdo_trans = {
 static pthread_t sdo_thread;
 static int sdo_running = 1;
 
+void ecat_status_check(void);
+void hex_debug(uint8_t*date, uint16_t date_len);
 void hex_debug_process_data(void);
 int tgic_ecat_master_write_slave_sdo(uint16_t slave_pos, 
 											uint16_t index,
